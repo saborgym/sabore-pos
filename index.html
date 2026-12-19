@@ -1370,20 +1370,30 @@
       }
 
       function getTicket(tableId) {
-        if (!state.activeTickets[tableId]) {
-          state.activeTickets[tableId] = {
-            tableId: tableId,
-            orderType: activeOrderType || "Mesa",
-            customerName: "",
-            customerPhone: "",
-            customerAddress: "",
-            waiterName: getCurrentUser().name,
-            rounds: [],
-            items: []
-          };
-        }
-        return state.activeTickets[tableId];
-      }
+  if (!state.activeTickets || typeof state.activeTickets !== "object") {
+    state.activeTickets = {};
+  }
+  if (!state.activeTickets[tableId]) {
+    state.activeTickets[tableId] = {
+      tableId: tableId,
+      orderType: activeOrderType || "Mesa",
+      customerName: "",
+      customerPhone: "",
+      customerAddress: "",
+      waiterName: getCurrentUser().name,
+      rounds: [],
+      items: []
+    };
+  } else {
+    if (!Array.isArray(state.activeTickets[tableId].items)) {
+      state.activeTickets[tableId].items = [];
+    }
+    if (!Array.isArray(state.activeTickets[tableId].rounds)) {
+      state.activeTickets[tableId].rounds = [];
+    }
+  }
+  return state.activeTickets[tableId];
+}
 
       function addTable() {
         if (!isAdmin()) {
