@@ -1022,13 +1022,83 @@
         }
       }
 
-      function mergeCollectionsById(localArr, remoteArr, maxLen) {
+            var lastLocalResetAt = Number(readStore("last_reset_at") || 0);
+
+      function mergeCollectionsById(localArr, remoteArr, maxLen, skipRemote) {
+        if (skipRemote) {
+          var onlyLocal = (localArr || []).filter(function (x) { return x && x.id; });
+          if (maxLen && onlyLocal.length > maxLen) onlyLocal.length = maxLen;
+          return onlyLocal;
+        }
         var map = {};
         (localArr || []).forEach(function (x) { if (x && x.id) map[x.id] = x; });
         (remoteArr || []).forEach(function (x) { if (x && x.id) map[x.id] = x; });
         var out = Object.keys(map).map(function (k) { return map[k]; });
         if (maxLen && out.length > maxLen) out.length = maxLen;
         return out;
+      }
+
+      function applyRemoteState(incoming) {
+        if (!incoming || typeof incoming !== "object") return;
+        var incUpdatedAt = Number(incoming.updatedAt) || 0;
+        var incResetAt = Number(incoming.lastResetAt) || 0;
+
+        if (incResetAt > lastLocalResetAt) {
+          lastLocalResetAt = incResetAt;
+          writeStore("last_reset_at", String(lastLocalResetAt));
+        }
+
+        // Ignorar snapshots remotos más viejos que el último borrado local
+        if (lastLocalResetAt > 0 && incUpdatedAt > 0 && incUpdatedAt < lastLocalResetAt && incoming.updatedBy !== deviceId) {
+          return;
+        }
+
+        var incRev = Number(incoming.rev) || 0;
+        var curRev = Number(state.rev) || 0;
+        if (incRev > 0 && curRev > 0 && incRev < curRev && incoming.updatedBy !== deviceId) {
+          return;
+        }
+        if (incRev === curRev && incUpdatedAt && incUpdatedAt <= state.updatedAt) {
+          return;
+        }
+
+        var prevPeers = state.sync.peers || {};
+        var keepRoom = state.sync.roomCode;
+        var keepWs = state.sync.wsUrl;
+        var keepFb = state.sync.firebaseUrl;
+        var keepUser = state.currentUserId;
+
+        var skipMerged = lastLocalResetAt > 0 && incUpdatedAt <= lastLocalResetAt;
+
+        var mergedSales = mergeCollectionsById(state.sales, incoming.sales, 400, skipMerged);
+        var mergedVoids = mergeCollectionsById(state.voids, incoming.voids, 400, skipMerged);
+        var mergedClosures = mergeCollectionsById(state.shiftClosures, incoming.shiftClosures, 100, skipMerged);
+        var mergedAudit = mergeCollectionsById(state.auditLogs, incoming.auditLogs, 180, skipMerged);
+        var mergedKds = mergeCollectionsById(state.kdsOrders, incoming.kdsOrders, 150, skipMerged);
+
+        state = Object.assign({}, state, incoming);
+        state.rev = Math.max(curRev + 1, incRev);
+        state.currentUserId = keepUser;
+        state.sales = mergedSales;
+        state.voids = mergedVoids;
+        state.shiftClosures = mergedClosures;
+        state.auditLogs = mergedAudit;
+        state.kdsOrders = mergedKds;
+
+        reconcileTableStates();
+
+        state.sync = Object.assign({}, state.sync, incoming.sync || {});
+        state.sync.roomCode = keepRoom;
+        state.sync.wsUrl = keepWs;
+        state.sync.firebaseUrl = keepFb;
+        state.sync.peers = Object.assign({}, prevPeers, (incoming.sync && incoming.sync.peers) || {});
+        state.sync.lastSyncAt = new Date().toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+        state.sync.pendingCount = pendingQueue.length;
+
+        try {
+          writeStore("state", JSON.stringify(state));
+        } catch (e) {}
+        renderAll();
       }
 
       function applyRemoteState(incoming) {
